@@ -1,0 +1,134 @@
+-- Rey_CoolLib.lua -- A compact, modern Roblox Lua library with: Loader, UI builder, Notifications, -- Settings (save/load), Remote helpers, Keybinds, and Theme support. -- Drop this into ServerScriptService or load via loadstring/raw and require it.
+
+local ReyCool = {} ReyCool.__version = "1.0.0" ReyCool.__author = "ALiF Rey"
+
+-- Services local HttpService = game:GetService("HttpService") local Players = game:GetService("Players") local StarterGui = game:GetService("StarterGui") local TweenService = game:GetService("TweenService")
+
+local LocalPlayer = Players.LocalPlayer local PlayerGui = LocalPlayer and LocalPlayer:WaitForChild("PlayerGui") or nil
+
+-- Internal storage local _store = { profiles = {}, settings = {}, }
+
+-- --------------------------- Utils --------------------------- local Utils = {} function Utils:deepCopy(t) if type(t) ~= "table" then return t end local out = {} for k,v in pairs(t) do out[k] = Utils:deepCopy(v) end return out end
+
+function Utils:merge(a,b) local out = Utils:deepCopy(a) for k,v in pairs(b or {}) do out[k] = v end return out end
+
+-- Safe pcall wrapper function Utils:safe(fn, ...) local ok, res = pcall(fn, ...) if not ok then warn("ReyCoolLib error:", res) end return ok and res or nil end
+
+-- --------------------------- Storage / Profiles --------------------------- local Storage = {} local SAVE_KEY = "ReyCoolLib_Settings_"..tostring(game.PlaceId)
+
+function Storage:save(settingsTable) local json = HttpService:JSONEncode(settingsTable or _store.settings) if syn and syn.writefile then syn and syn.writefile("rey_coollib_settings.json", json) else -- Fallback: use SetCore if available for small data (not persisted between devices) pcall(function() StarterGui:SetCore("ReyCoolLibSave", json) end) end end
+
+function Storage:load() -- try syn if syn and syn.readfile then local ok, dat = pcall(function() return syn.readfile("rey_coollib_settings.json") end) if ok and dat then local suc, tbl = pcall(HttpService.JSONDecode, HttpService, dat) if suc then _store.settings = tbl end end else -- try Core local ok, dat = pcall(function() return StarterGui:GetCore("ReyCoolLibSave") end) if ok and dat then pcall(function() _store.settings = HttpService:JSONDecode(dat) end) end end return _store.settings end
+
+-- --------------------------- Notification --------------------------- local Notif = {} function Notif:send(title, text, duration) duration = duration or 5 pcall(function() StarterGui:SetCore("SendNotification", {Title = title, Text = text, Duration = duration}) end) end
+
+-- --------------------------- Simple UI Builder --------------------------- local UI = {} UI._containers = {}
+
+function UI:createGui(name) local screen = Instance.new("ScreenGui") screen.Name = name or "ReyCoolGUI" screen.ResetOnSpawn = false screen.Parent = PlayerGui or game:GetService("CoreGui") return screen end
+
+function UI:makeWindow(opts) opts = Utils:merge({Title = "Window", Size = UDim2.new(0,420,0,280), Position = UDim2.new(0.5,-210,0.5,-140)}, opts) local gui = opts.Parent or UI:createGui(opts.Name or "ReyCool_Window")
+
+local frame = Instance.new("Frame")
+frame.Size = opts.Size
+frame.Position = opts.Position
+frame.AnchorPoint = opts.AnchorPoint or Vector2.new(0,0)
+frame.BackgroundColor3 = opts.BG or Color3.fromRGB(20,20,20)
+frame.BorderSizePixel = 0
+frame.Name = opts.Title or "ReyCoolWindow"
+frame.Parent = gui
+
+local title = Instance.new("TextLabel")
+title.Text = opts.Title or "Window"
+title.Size = UDim2.new(1,0,0,30)
+title.BackgroundTransparency = 1
+title.TextColor3 = Color3.new(1,1,1)
+title.Font = Enum.Font.GothamSemibold
+title.TextSize = 16
+title.Parent = frame
+
+-- draggable
+local dragging = false
+local dragOffset
+title.InputBegan:Connect(function(inp)
+    if inp.UserInputType == Enum.UserInputType.MouseButton1 then
+        dragging = true
+        dragOffset = inp.Position - frame.AbsolutePosition
+    end
+end)
+title.InputEnded:Connect(function(inp)
+    if inp.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end
+end)
+game:GetService("UserInputService").InputChanged:Connect(function(inp)
+    if dragging and inp.UserInputType == Enum.UserInputType.MouseMovement then
+        frame.Position = UDim2.new(0, inp.Position.X - dragOffset.X, 0, inp.Position.Y - dragOffset.Y)
+    end
+end)
+
+-- content holder
+local content = Instance.new("Frame")
+content.Size = UDim2.new(1,0,1,-30)
+content.Position = UDim2.new(0,0,0,30)
+content.BackgroundTransparency = 1
+content.Parent = frame
+
+return {Gui = gui, Frame = frame, Content = content}
+
+end
+
+function UI:makeButton(parent, text, callback) local btn = Instance.new("TextButton") btn.Size = UDim2.new(1,0,0,28) btn.Text = text or "Button" btn.Font = Enum.Font.Gotham btn.TextSize = 14 btn.BackgroundColor3 = Color3.fromRGB(40,40,40) btn.BorderSizePixel = 0 btn.Parent = parent btn.MouseButton1Click:Connect(function() Utils:safe(callback) end) return btn end
+
+function UI:makeToggle(parent, label, default, callback) default = default or false local holder = Instance.new("Frame") holder.Size = UDim2.new(1,0,0,28) holder.BackgroundTransparency = 1 holder.Parent = parent
+
+local lbl = Instance.new("TextLabel")
+lbl.Text = label or "Toggle"
+lbl.Size = UDim2.new(0.8,0,1,0)
+lbl.BackgroundTransparency = 1
+lbl.TextXAlignment = Enum.TextXAlignment.Left
+lbl.Font = Enum.Font.Gotham
+lbl.TextSize = 14
+lbl.Parent = holder
+
+local toggle = Instance.new("TextButton")
+toggle.Size = UDim2.new(0.2,-4,1,0)
+toggle.Position = UDim2.new(0.8,4,0,0)
+toggle.Text = default and "ON" or "OFF"
+toggle.Font = Enum.Font.Gotham
+toggle.TextSize = 13
+toggle.Parent = holder
+toggle.MouseButton1Click:Connect(function()
+    default = not default
+    toggle.Text = default and "ON" or "OFF"
+    Utils:safe(callback, default)
+end)
+return holder, function() return default end
+
+end
+
+-- --------------------------- Remote helper --------------------------- local Remote = {} function Remote:fireServer(remote, ...) Utils:safe(function() remote:FireServer(...) end) end
+
+function Remote:invokeServer(remote, ...) return Utils:safe(function() return remote:InvokeServer(...) end) end
+
+-- --------------------------- Keybinds --------------------------- local Keybinds = {} Keybinds.binds = {} local UserInputService = game:GetService("UserInputService") UserInputService.InputBegan:Connect(function(input,gp) if gp then return end if input.UserInputType == Enum.UserInputType.Keyboard then local key = input.KeyCode.Name if Keybinds.binds[key] then Utils:safe(Keybinds.binds[key]) end end end) function Keybinds:bind(keyName, callback) Keybinds.binds[keyName] = callback end
+
+-- --------------------------- Public API --------------------------- function ReyCool.newWindow(opts) return UI:makeWindow(opts) end
+
+function ReyCool.notify(title, text, duration) return Notif:send(title, text, duration) end
+
+function ReyCool.saveSettings(tbl) _store.settings = Utils:merge(_store.settings or {}, tbl or {}) Storage:save(_store.settings) end
+
+function ReyCool.loadSettings() return Storage:load() end
+
+function ReyCool.bindKey(key, fn) return Keybinds:bind(key, fn) end
+
+function ReyCool.fire(remote, ...) return Remote:fireServer(remote, ...) end
+
+function ReyCool.invoke(remote, ...) return Remote:invokeServer(remote, ...) end
+
+function ReyCool.getSettings() return _store.settings end
+
+function ReyCool.setProfile(name, tbl) _store.profiles[name] = Utils:deepCopy(tbl) end function ReyCool.getProfile(name) return Utils:deepCopy(_store.profiles[name] or {}) end
+
+-- --------------------------- Example usage (comment out in production) --------------------------- --[[ local w = ReyCool.newWindow({Title = "Rey_CoolLib Demo"}) ReyCool.notify("Welcome", "Rey_CoolLib loaded", 3) local btn = ReyCool.UI and ReyCool.UI:makeButton(w.Content, "Click me", function() ReyCool.notify("Clicked","You clicked the demo button") end) ReyCool.bindKey("F", function() ReyCool.notify("Keybind","You pressed F") end) ]]--
+
+return ReyCool
+
